@@ -18,7 +18,7 @@ void gfxc::CameraInput::OnInputUpdate(float deltaTime, int mods)
 
     if (window->GetSpecialKeyState() & GLFW_MOD_SHIFT)
     {
-        deltaTime *= 2;
+        deltaTime *= 3.0f;
     }
 
     if (window->KeyHold(GLFW_KEY_W))            camera->MoveForward(deltaTime);

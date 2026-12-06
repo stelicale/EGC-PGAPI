@@ -34,7 +34,12 @@ namespace m2
         void OnFileSelected(const std::string &fileName);
 
         // Processing effects
+        void Original();
         void GrayScale();
+        void Blur(int blurRadius = 3);
+        void Median(int radius = 2);
+        void Sobel();
+        void ApplyFilterCPU();
         void SaveImage(const std::string &fileName);
 
      private:

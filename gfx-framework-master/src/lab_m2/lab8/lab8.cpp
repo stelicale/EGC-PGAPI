@@ -2,6 +2,9 @@
 
 #include <vector>
 #include <iostream>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 
 #include "pfd/portable-file-dialogs.h"
 
@@ -81,7 +84,7 @@ void Lab8::Update(float deltaTimeSeconds)
     glUniform2i(screenSize_loc, resolution.x, resolution.y);
 
     int outputMode_loc = shader->GetUniformLocation("outputMode");
-    glUniform1i(outputMode_loc, outputMode);
+    glUniform1i(outputMode_loc, gpuProcessing ? outputMode : 0);
 
     int locTexture = shader->GetUniformLocation("textureImage");
     glUniform1i(locTexture, 0);
@@ -127,7 +130,26 @@ void Lab8::OnFileSelected(const std::string &fileName)
 
         float aspectRatio = static_cast<float>(originalImage->GetWidth()) / originalImage->GetHeight();
         window->SetSize(static_cast<int>(600 * aspectRatio), 600);
+
+        if (!gpuProcessing)
+        {
+            ApplyFilterCPU();
+        }
     }
+}
+
+
+void Lab8::Original()
+{
+    unsigned int channels = originalImage->GetNrChannels();
+    unsigned char* data = originalImage->GetImageData();
+    unsigned char* newData = processedImage->GetImageData();
+
+    glm::ivec2 imageSize = glm::ivec2(originalImage->GetWidth(), originalImage->GetHeight());
+    size_t totalBytes = static_cast<size_t>(imageSize.x) * imageSize.y * channels;
+    memcpy(newData, data, totalBytes);
+
+    processedImage->UploadNewData(newData);
 }
 
 
@@ -158,6 +180,133 @@ void Lab8::GrayScale()
 }
 
 
+void Lab8::Blur(int blurRadius)
+{
+    unsigned int channels = originalImage->GetNrChannels();
+    unsigned char* data = originalImage->GetImageData();
+    unsigned char* newData = processedImage->GetImageData();
+
+    if (channels < 3)
+        return;
+
+    glm::ivec2 imageSize = glm::ivec2(originalImage->GetWidth(), originalImage->GetHeight());
+    float samples = static_cast<float>((2 * blurRadius + 1) * (2 * blurRadius + 1));
+
+    for (int i = 0; i < imageSize.y; i++)
+    {
+        for (int j = 0; j < imageSize.x; j++)
+        {
+            int offset = channels * (i * imageSize.x + j);
+            float sum[3] = { 0.0f, 0.0f, 0.0f };
+
+            for (int di = -blurRadius; di <= blurRadius; di++)
+            {
+                for (int dj = -blurRadius; dj <= blurRadius; dj++)
+                {
+                    int ni = glm::clamp(i + di, 0, imageSize.y - 1);
+                    int nj = glm::clamp(j + dj, 0, imageSize.x - 1);
+                    int neighborOffset = channels * (ni * imageSize.x + nj);
+
+                    sum[0] += data[neighborOffset + 0];
+                    sum[1] += data[neighborOffset + 1];
+                    sum[2] += data[neighborOffset + 2];
+                }
+            }
+
+            newData[offset + 0] = static_cast<unsigned char>(sum[0] / samples);
+            newData[offset + 1] = static_cast<unsigned char>(sum[1] / samples);
+            newData[offset + 2] = static_cast<unsigned char>(sum[2] / samples);
+            if (channels == 4)
+            {
+                newData[offset + 3] = data[offset + 3];
+            }
+        }
+    }
+
+    processedImage->UploadNewData(newData);
+}
+
+
+void Lab8::Median(int radius)
+{
+    unsigned int channels = originalImage->GetNrChannels();
+    unsigned char* data = originalImage->GetImageData();
+    unsigned char* newData = processedImage->GetImageData();
+
+    if (channels < 3)
+        return;
+
+    glm::ivec2 imageSize = glm::ivec2(originalImage->GetWidth(), originalImage->GetHeight());
+    int windowSamples = (2 * radius + 1) * (2 * radius + 1);
+
+    std::vector<std::pair<float, int>> intensityAndOffset(windowSamples);
+
+    for (int i = 0; i < imageSize.y; i++)
+    {
+        for (int j = 0; j < imageSize.x; j++)
+        {
+            int offset = channels * (i * imageSize.x + j);
+            int count = 0;
+
+            for (int di = -radius; di <= radius; di++)
+            {
+                for (int dj = -radius; dj <= radius; dj++)
+                {
+                    int ni = glm::clamp(i + di, 0, imageSize.y - 1);
+                    int nj = glm::clamp(j + dj, 0, imageSize.x - 1);
+                    int neighborOffset = channels * (ni * imageSize.x + nj);
+
+                    float intensity = 0.21f * data[neighborOffset + 0] +
+                                      0.71f * data[neighborOffset + 1] +
+                                      0.07f * data[neighborOffset + 2];
+
+                    intensityAndOffset[count++] = { intensity, neighborOffset };
+                }
+            }
+
+            // Sort vector of intensities
+            std::sort(intensityAndOffset.begin(), intensityAndOffset.end(),
+                      [](const std::pair<float, int>& a, const std::pair<float, int>& b) {
+                          return a.first < b.first;
+                      });
+
+            // Select median value
+            int medianNeighborOffset = intensityAndOffset[count / 2].second;
+            newData[offset + 0] = data[medianNeighborOffset + 0];
+            newData[offset + 1] = data[medianNeighborOffset + 1];
+            newData[offset + 2] = data[medianNeighborOffset + 2];
+            if (channels == 4)
+            {
+                newData[offset + 3] = data[offset + 3];
+            }
+        }
+    }
+
+    processedImage->UploadNewData(newData);
+}
+
+
+void Lab8::ApplyFilterCPU()
+{
+    switch (outputMode)
+    {
+        case 1:
+            GrayScale();
+            break;
+        case 2:
+            Blur(3);
+            break;
+        case 3:
+            Median(2);
+            break;
+            break;
+        default:
+            Original();
+            break;
+    }
+}
+
+
 void Lab8::SaveImage(const std::string &fileName)
 {
     cout << "Saving image! ";
@@ -170,7 +319,7 @@ void Lab8::OpenDialog()
 {
     std::vector<std::string> filters =
     {
-        "Image Files", "*.png *.jpg *.jpeg *.bmp",
+        "Image Files", "*.png *.jpg *.jpeg *.bmp *.tga *.gif",
         "All Files", "*"
     };
 
@@ -208,23 +357,22 @@ void Lab8::OnKeyPress(int key, int mods)
         gpuProcessing = !gpuProcessing;
         if (gpuProcessing == false)
         {
-            outputMode = 0;
+            ApplyFilterCPU();
         }
         cout << "Processing on GPU: " << (gpuProcessing ? "true" : "false") << endl;
     }
 
-    if (key - GLFW_KEY_0 >= 0 && key < GLFW_KEY_3)
+    if (key >= GLFW_KEY_0 && key <= GLFW_KEY_4)
     {
         outputMode = key - GLFW_KEY_0;
 
         if (gpuProcessing == false)
         {
-            outputMode = 0;
-            GrayScale();
+            ApplyFilterCPU();
         }
     }
 
-    if (key == GLFW_KEY_S && mods & GLFW_MOD_CONTROL)
+    if (key == GLFW_KEY_S)
     {
         if (!gpuProcessing)
         {
